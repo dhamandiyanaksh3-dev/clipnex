@@ -1,0 +1,346 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CLIPNEX - Free Video Clipper</title>
+
+<style>
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: #101114;
+  color: white;
+  font-family: Arial, sans-serif;
+  padding: 20px;
+}
+
+header {
+  text-align: center;
+  padding: 20px 0;
+}
+
+.logo {
+  font-size: 34px;
+  font-weight: 900;
+  letter-spacing: 3px;
+}
+
+.logo span { color: #9b8cff; }
+
+.subtitle { color: #999; }
+
+.container {
+  max-width: 600px;
+  margin: auto;
+}
+
+.card {
+  background: #1b1d23;
+  border: 1px solid #30323a;
+  border-radius: 16px;
+  padding: 18px;
+  margin-bottom: 16px;
+}
+
+h3 { margin-top: 0; }
+
+input, button {
+  width: 100%;
+  padding: 13px;
+  margin-top: 10px;
+  border-radius: 9px;
+  border: 1px solid #444;
+  font-size: 15px;
+}
+
+input {
+  background: #111319;
+  color: white;
+}
+
+button {
+  background: #9b8cff;
+  color: #111;
+  font-weight: bold;
+  border: none;
+}
+
+button:disabled {
+  opacity: .5;
+}
+
+video {
+  width: 100%;
+  border-radius: 10px;
+  margin-top: 12px;
+  background: black;
+}
+
+label {
+  display: block;
+  color: #bbb;
+  margin-top: 14px;
+}
+
+#status {
+  color: #b6aaff;
+  margin-top: 14px;
+  overflow-wrap: anywhere;
+}
+
+.download {
+  display: none;
+  text-decoration: none;
+  text-align: center;
+  background: #75e6a3;
+  color: #111;
+  padding: 14px;
+  border-radius: 9px;
+  margin-top: 15px;
+  font-weight: bold;
+}
+
+.small {
+  color: #999;
+  font-size: 12px;
+  line-height: 1.6;
+}
+</style>
+</head>
+
+<body>
+
+<header>
+  <div class="logo">CLIP<span>NEX</span></div>
+  <p class="subtitle">Your Free Video Clipping Studio</p>
+</header>
+
+<div class="container">
+
+<div class="card">
+  <h3>01. Add your video</h3>
+
+  <label>Upload from phone</label>
+  <input type="file" id="file" accept="video/*">
+
+  <p style="text-align:center;color:#888">OR</p>
+
+  <label>Paste a direct video file URL</label>
+  <input id="url" type="url"
+    placeholder="https://example.com/video.mp4">
+
+  <button id="loadUrl">Load video URL</button>
+
+  <video id="preview" controls playsinline></video>
+
+  <p class="small">
+    Direct MP4/WebM links only. The video server must
+    allow browser access (CORS). YouTube watch links
+    are not supported in this version.
+  </p>
+</div>
+
+<div class="card">
+  <h3>02. Select your clip</h3>
+
+  <label>Start time (seconds)</label>
+  <input id="start" type="number" min="0"
+    value="0" step="0.1">
+
+  <label>End time (seconds)</label>
+  <input id="end" type="number" min="0"
+    value="15" step="0.1">
+
+  <button id="make">CREATE MY CLIP</button>
+
+  <p id="status">Ready to clip.</p>
+
+  <a id="download" class="download"
+    download="CLIPNEX-clip.mp4">
+    DOWNLOAD YOUR CLIP
+  </a>
+</div>
+
+<div class="card">
+  <h3>About CLIPNEX</h3>
+  <p class="small">
+    Free browser-based video clipping.
+    Your uploaded video is processed locally
+    on your device. Keep your browser open
+    during processing.
+  </p>
+</div>
+
+</div>
+
+<script type="module">
+import { FFmpeg } from
+"https://unpkg.com/@ffmpeg/ffmpeg@0.12.10/dist/esm/index.js";
+
+import { toBlobURL } from
+"https://unpkg.com/@ffmpeg/util@0.12.1/dist/esm/index.js";
+
+const ffmpeg = new FFmpeg();
+
+const file = document.getElementById("file");
+const url = document.getElementById("url");
+const preview = document.getElementById("preview");
+const status = document.getElementById("status");
+const start = document.getElementById("start");
+const end = document.getElementById("end");
+const make = document.getElementById("make");
+const download = document.getElementById("download");
+
+let videoBlob = null;
+let outputURL = null;
+let loaded = false;
+
+function setStatus(message) {
+  status.textContent = message;
+}
+
+file.addEventListener("change", () => {
+  const selected = file.files[0];
+  if (!selected) return;
+
+  videoBlob = selected;
+  preview.src = URL.createObjectURL(selected);
+  url.value = "";
+  setStatus("Video loaded from your phone.");
+});
+
+document.getElementById("loadUrl")
+.addEventListener("click", async () => {
+  const address = url.value.trim();
+
+  if (!address) {
+    setStatus("Paste a video URL first.");
+    return;
+  }
+
+  try {
+    setStatus("Loading video...");
+
+    const response = await fetch(address);
+    if (!response.ok) throw new Error("Video could not load.");
+
+    const blob = await response.blob();
+
+    if (!blob.type.startsWith("video/")) {
+      throw new Error("This URL did not return a video file.");
+    }
+
+    videoBlob = blob;
+    preview.src = URL.createObjectURL(blob);
+    file.value = "";
+
+    setStatus("Video loaded successfully.");
+  } catch (error) {
+    setStatus("Could not load URL. It may block browser access (CORS).");
+  }
+});
+
+preview.addEventListener("loadedmetadata", () => {
+  end.value = Math.min(15, preview.duration).toFixed(1);
+});
+
+async function loadEngine() {
+  if (loaded) return;
+
+  setStatus("Loading video engine. Please wait...");
+
+  const base =
+    "https://unpkg.com/@ffmpeg/core@0.12.6/dist/umd";
+
+  await ffmpeg.load({
+    coreURL: await toBlobURL(
+      base + "/ffmpeg-core.js", "text/javascript"
+    ),
+    wasmURL: await toBlobURL(
+      base + "/ffmpeg-core.wasm", "application/wasm"
+    )
+  });
+
+  loaded = true;
+}
+
+make.addEventListener("click", async () => {
+  if (!videoBlob) {
+    setStatus("Please upload a video first.");
+    return;
+  }
+
+  const from = Number(start.value);
+  const to = Number(end.value);
+
+  if (!Number.isFinite(from) || !Number.isFinite(to) ||
+      from < 0 || to <= from ||
+      to > preview.duration) {
+    setStatus("Please enter valid start and end times.");
+    return;
+  }
+
+  if (to - from > 60) {
+    setStatus("V1 supports clips up to 60 seconds.");
+    return;
+  }
+
+  make.disabled = true;
+  download.style.display = "none";
+
+  try {
+    await loadEngine();
+
+    setStatus("Preparing your video...");
+
+    const inputName = "input_video";
+    const outputName = "clipnex_output.mp4";
+
+    await ffmpeg.writeFile(
+      inputName,
+      new Uint8Array(await videoBlob.arrayBuffer())
+    );
+
+    setStatus("Creating your clip...");
+
+    await ffmpeg.exec([
+      "-ss", String(from),
+      "-i", inputName,
+      "-t", String(to - from),
+      "-c:v", "libx264",
+      "-preset", "ultrafast",
+      "-crf", "26",
+      "-c:a", "aac",
+      "-movflags", "+faststart",
+      outputName
+    ]);
+
+    const data = await ffmpeg.readFile(outputName);
+
+    if (outputURL) URL.revokeObjectURL(outputURL);
+
+    outputURL = URL.createObjectURL(
+      new Blob([data], { type: "video/mp4" })
+    );
+
+    download.href = outputURL;
+    download.style.display = "block";
+
+    setStatus("Your clip is ready!");
+
+    await ffmpeg.deleteFile(inputName);
+    await ffmpeg.deleteFile(outputName);
+
+  } catch (error) {
+    setStatus("Processing failed. Try a smaller video or a different browser.");
+  } finally {
+    make.disabled = false;
+  }
+});
+</script>
+
+</body>
+</html>
